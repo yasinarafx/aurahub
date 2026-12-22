@@ -82,21 +82,39 @@ class MmsgramProvider : MainAPI() {
         val poster = document.selectFirst("meta[property=og:image]")?.attr("content")
             ?.ifBlank { null }
             ?: document.selectFirst(".ipsType_richText img[data-src]")?.attr("abs:data-src")
-        // এক পোস্টে অনেক লিংক থাকে (একই ক্লিপ একাধিক হোস্টে) — সব লিংকই
-        // আলাদা এপিসোড হিসেবে দেখানো হয়, নামে হোস্ট + ভিডিওর আসল টাইটেল
-        val clipLinks = extractVideoLinks(document)
-        val clipTitles = clipLinks.map { link -> fetchClipTitle(link) }
+        // পোস্টের গঠন: প্রথমে ডাউনলোড হোস্ট (zip, প্লে হয় না — বাদ),
+        // তারপর প্রতিটা স্ট্রিম হোস্টে ক্লিপগুলো পরপর। তাই হোস্ট অনুযায়ী
+        // ভাগ করে একই নম্বরের ক্লিপগুলো এক এপিসোডে সার্ভার সোর্স হিসেবে
+        // রাখা হয় — একটা সার্ভার ফেল করলে প্লেয়ার পরেরটায় যাবে।
+        val downloadHosts = listOf(
+            "torupload", "upfiles", "myupload", "frdl", "dropxprime"
+        )
+        val streamLinks = extractVideoLinks(document)
+            .filter { link -> downloadHosts.none { link.contains(it) } }
+        val byHost = streamLinks.groupBy {
+            it.substringAfter("://").substringBefore("/")
+        }
+        val clipCount = byHost.values.maxOfOrNull { it.size } ?: 0
+        // প্রতিটা ক্লিপের সোর্স লিংকগুলো, Vidara আগে (সরাসরি API, দ্রুত)
+        val clipSources: List<List<String>> = (0 until clipCount).map { index ->
+            byHost.values.mapNotNull { it.getOrNull(index) }
+                .sortedBy { if (it.contains("vidara")) 0 else 1 }
+        }
+        val clipTitles = clipSources.map { sources ->
+            sources.firstOrNull()?.let { fetchClipTitle(it) }
+        }
         // পোস্টের সব ছবি — CloudStream-এ গ্যালারি নেই, তাই প্রতিটা ক্লিপের
         // থাম্বনেইল হিসেবে একটা করে ছবি বসানো হয়
         val photos = document.select(".ipsType_richText img[data-src]")
             .map { it.attr("abs:data-src") }
             .filter { it.startsWith("http") }
             .distinct()
-        val episodes = if (clipLinks.isEmpty()) {
+        val episodes = if (clipSources.isEmpty()) {
             listOf(newEpisode(url) { name = "Video" })
         } else {
-            clipLinks.mapIndexed { index, link ->
-                newEpisode(link) {
+            clipSources.mapIndexed { index, sources ->
+                // সব সার্ভার লিংক একসাথে পাঠানো হয়, loadLinks একে একে চেষ্টা করে
+                newEpisode(sources.joinToString("\n")) {
                     name = clipTitles[index] ?: "Clip ${index + 1}"
                     episode = index + 1
                     posterUrl = photos.getOrNull(index) ?: poster
@@ -106,7 +124,7 @@ class MmsgramProvider : MainAPI() {
         return newTvSeriesLoadResponse(title, url, TvType.NSFW, episodes) {
             posterUrl = photos.firstOrNull() ?: poster
             backgroundPosterUrl = photos.getOrNull(1) ?: photos.firstOrNull() ?: poster
-            plot = "Clips: ${clipLinks.size} • Photos: ${photos.size}"
+            plot = "Clips: ${clipSources.size} • Photos: ${photos.size}"
         }
     }
 
@@ -127,7 +145,7 @@ class MmsgramProvider : MainAPI() {
             if (cleanTitle.isBlank() || cleanTitle.equals(host, true)) {
                 hostName
             } else {
-                "$hostName • $cleanTitle"
+                cleanTitle
             }
         } catch (e: Exception) {
             hostName
@@ -154,28 +172,29 @@ class MmsgramProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // data হয় একটা ক্লিপের লিংক, নয়তো পুরো টপিকের URL (ফলব্যাক)
+        // data হয় একটা ক্লিপের সব সার্ভার লিংক (প্রতি লাইনে একটা),
+        // নয়তো পুরো টপিকের URL (ফলব্যাক)
         val links = if (data.contains("/topic/")) {
             extractVideoLinks(app.get(data).document)
         } else {
-            listOf(data)
+            data.lines().map { it.trim() }.filter { it.startsWith("http") }
         }
         if (links.isEmpty()) return false
 
         var found = false
-        // স্ট্রিম লিংক আগে, ডাউনলোড লিংক পরে — সরাসরি mp4 সবার আগে
+        // সব সার্ভার সোর্স হিসেবে যোগ করা হয় — প্লেয়ার একটা ফেল করলে
+        // অটো পরের সার্ভারে যায়। Vidara আগে (দ্রুত), বাকিগুলো পরে।
         val sorted = links.sortedBy { link ->
             when {
-                link.contains(".mp4") -> 0
-                link.contains("stream") || link.contains("vidara") ||
-                    link.contains("stmix") || link.contains("luplay") -> 1
+                link.contains("vidara") -> 0
+                link.contains(".mp4") -> 1
                 else -> 2
             }
         }
         for (link in sorted.take(6)) {
             if (link.contains(".mp4")) {
                 callback.invoke(
-                    newExtractorLink(name, name, link, ExtractorLinkType.VIDEO) {
+                    newExtractorLink(name, hostLabel(link), link, ExtractorLinkType.VIDEO) {
                         referer = "$mainUrl/"
                         quality = Qualities.Unknown.value
                     }
@@ -190,7 +209,6 @@ class MmsgramProvider : MainAPI() {
                 // প্লেয়ারের আসল mp4/m3u8 রিকোয়েস্টটা ধরা হয়
                 found = true
             }
-            if (found) break
         }
         return found
     }
@@ -234,6 +252,11 @@ class MmsgramProvider : MainAPI() {
         }
     }
 
+    private fun hostLabel(link: String): String =
+        link.substringAfter("://").substringBefore("/")
+            .removePrefix("www.").removePrefix("d.")
+            .substringBefore(".").replaceFirstChar { it.uppercase() }
+
     private suspend fun resolveWithWebView(
         link: String,
         callback: (ExtractorLink) -> Unit
@@ -258,7 +281,7 @@ class MmsgramProvider : MainAPI() {
             videoUrls.forEach { videoUrl ->
                 callback.invoke(
                     newExtractorLink(
-                        name, name, videoUrl,
+                        name, hostLabel(link), videoUrl,
                         if (videoUrl.contains(".m3u8")) ExtractorLinkType.M3U8
                         else ExtractorLinkType.VIDEO
                     ) {
