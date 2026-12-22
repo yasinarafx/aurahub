@@ -1,10 +1,11 @@
 version = 1
 
 cloudstream {
-    description = "MmsVibe videos"
-    authors = listOf("Personal")
+    description = "MmsVibe videos (18+)"
+    authors = listOf("madox")
     status = 1 // Ok
     tvTypes = listOf("NSFW")
+    iconUrl = "https://raw.githubusercontent.com/yasinarafx/aurahub/main/logo.png"
     requiresResources = false
     language = "en"
 }
