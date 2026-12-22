@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="AuraHub" width="220">
+  <img src="logo.svg" alt="AuraHub" width="220">
 </p>
 
 <h1 align="center">AuraHub</h1>
