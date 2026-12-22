@@ -5,7 +5,7 @@ cloudstream {
     authors = listOf("madox")
     status = 1 // Ok
     tvTypes = listOf("NSFW")
-    iconUrl = "https://raw.githubusercontent.com/yasinarafx/aurahub/main/logo.png"
+    iconUrl = "https://raw.githubusercontent.com/yasinarafx/aurahub/main/logo.svg"
     requiresResources = false
     language = "en"
 }
