@@ -19,6 +19,10 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
@@ -82,14 +86,13 @@ class MmsgramProvider : MainAPI() {
         val poster = document.selectFirst("meta[property=og:image]")?.attr("content")
             ?.ifBlank { null }
             ?: document.selectFirst(".ipsType_richText img[data-src]")?.attr("abs:data-src")
-        // এক পোস্টে অনেক ক্লিপ থাকে — প্রতিটা স্ট্রিম লিংক একটা করে "এপিসোড"
-        // হিসেবে দেখানো হয়, যাতে আলাদা আলাদা ক্লিপ বেছে প্লে করা যায়।
-        // ডাউনলোড হোস্টের লিংক (zip) বাদ, শুধু স্ট্রিম হোস্ট রাখা হয়।
-        val streamHosts = listOf(
-            "streamfiles", "vidara", "seen.st", "luplay", "stmix", ".mp4"
-        )
+        // এক পোস্টে অনেক লিংক থাকে (একই ক্লিপ একাধিক হোস্টে) — সব লিংকই
+        // আলাদা এপিসোড হিসেবে দেখানো হয়, নামে হোস্ট + ভিডিওর আসল টাইটেল
         val clipLinks = extractVideoLinks(document)
-            .filter { link -> streamHosts.any { link.contains(it) } }
+        val clipTitles = coroutineScope {
+            clipLinks.map { link -> async { fetchClipTitle(link) } }
+                .map { it.await() }
+        }
         // পোস্টের সব ছবি — CloudStream-এ গ্যালারি নেই, তাই প্রতিটা ক্লিপের
         // থাম্বনেইল হিসেবে একটা করে ছবি বসানো হয়
         val photos = document.select(".ipsType_richText img[data-src]")
@@ -101,7 +104,7 @@ class MmsgramProvider : MainAPI() {
         } else {
             clipLinks.mapIndexed { index, link ->
                 newEpisode(link) {
-                    name = "Clip ${index + 1}"
+                    name = clipTitles[index] ?: "Clip ${index + 1}"
                     episode = index + 1
                     posterUrl = photos.getOrNull(index) ?: poster
                 }
@@ -111,6 +114,30 @@ class MmsgramProvider : MainAPI() {
             posterUrl = photos.firstOrNull() ?: poster
             backgroundPosterUrl = photos.getOrNull(1) ?: photos.firstOrNull() ?: poster
             plot = "Clips: ${clipLinks.size} • Photos: ${photos.size}"
+        }
+    }
+
+    // হোস্ট পেজ থেকে ভিডিওর আসল টাইটেল আনা হয়, সামনে হোস্টের নামসহ
+    private suspend fun fetchClipTitle(link: String): String? {
+        val host = link.substringAfter("://").substringBefore("/")
+            .removePrefix("www.").removePrefix("d.")
+        val hostName = host.substringBefore(".").replaceFirstChar { it.uppercase() }
+        return try {
+            val doc = app.get(link, timeout = 10L).document
+            val rawTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")
+                ?: doc.title()
+            val cleanTitle = rawTitle
+                .removePrefix("Watch ")
+                .substringBefore(" | ")
+                .substringBefore(" - LuluStream")
+                .trim()
+            if (cleanTitle.isBlank() || cleanTitle.equals(host, true)) {
+                hostName
+            } else {
+                "$hostName • $cleanTitle"
+            }
+        } catch (e: Exception) {
+            hostName
         }
     }
 
@@ -161,6 +188,8 @@ class MmsgramProvider : MainAPI() {
                     }
                 )
                 found = true
+            } else if (link.contains("vidara") && extractVidara(link, callback)) {
+                found = true
             } else if (loadExtractor(link, subtitleCallback, callback)) {
                 found = true
             } else if (resolveWithWebView(link, callback)) {
@@ -173,25 +202,63 @@ class MmsgramProvider : MainAPI() {
         return found
     }
 
+    // Vidara: পেজের iframe থেকে filecode নিয়ে /api/stream-এ POST করলে
+    // সরাসরি m3u8 লিংক পাওয়া যায় (আমার সাইডে টেস্ট করে যাচাই করা)
+    private suspend fun extractVidara(
+        link: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val iframe = app.get(link).document
+                .selectFirst("iframe[src]")?.attr("abs:src") ?: return false
+            val fileCode = iframe.trimEnd('/').substringAfterLast('/')
+            val apiHost = iframe.substringAfter("://").substringBefore("/")
+            val response = app.post(
+                "https://$apiHost/api/stream",
+                headers = mapOf(
+                    "Content-Type" to "application/json",
+                    "Referer" to iframe,
+                    "Origin" to "https://$apiHost"
+                ),
+                requestBody = """{"filecode":"$fileCode","device":"mobile","codecs":["avc","hevc"]}"""
+                    .toRequestBody("application/json".toMediaType())
+            ).text
+            val streamingUrl = Regex(""""streaming_url"\s*:\s*"([^"]+)"""")
+                .find(response)?.groupValues?.get(1)?.replace("\\/", "/")
+                ?: return false
+            callback.invoke(
+                newExtractorLink(name, "Vidara", streamingUrl, ExtractorLinkType.M3U8) {
+                    referer = iframe
+                    quality = Qualities.Unknown.value
+                }
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private suspend fun resolveWithWebView(
         link: String,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val videoRegex = Regex("""\.(mp4|m3u8)(\?|$)""")
+            val videoRegex = Regex("""(\.(mp4|m3u8)(\?|$)|master\.txt|/hls/|videoplayback)""")
             val resolver = WebViewResolver(
                 interceptUrl = videoRegex,
                 additionalUrls = listOf(videoRegex),
                 useOkhttp = false,
-                timeout = 25_000L,
+                timeout = 40_000L,
                 // কিছু হোস্টে প্লে বাটনে ক্লিক না করলে ভিডিও লোড হয় না
-                script = "setInterval(function(){var b=document.querySelector('.xvs-ph__play, .play-button, #play, .vjs-big-play-button'); if(b) b.click();}, 1500);"
+                script = "setInterval(function(){var b=document.querySelector('.xvs-ph__play, .play-button, #play, .vjs-big-play-button, .jw-icon-display, video'); if(b) b.click();}, 1500);"
             )
             val (request, additional) = resolver.resolveUsingWebView(link, referer = "$mainUrl/")
             val urls = listOfNotNull(request?.url?.toString()) +
                 additional.map { it.url.toString() }
-            val videoUrls = urls.filter { it.contains(".mp4") || it.contains(".m3u8") }
-                .distinct()
+            val videoUrls = urls.filter {
+                it.contains(".mp4") || it.contains(".m3u8") ||
+                    it.contains("master.txt") || it.contains("/hls/")
+            }.distinct()
             videoUrls.forEach { videoUrl ->
                 callback.invoke(
                     newExtractorLink(
