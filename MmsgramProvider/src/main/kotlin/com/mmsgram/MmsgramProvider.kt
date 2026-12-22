@@ -90,6 +90,12 @@ class MmsgramProvider : MainAPI() {
         )
         val clipLinks = extractVideoLinks(document)
             .filter { link -> streamHosts.any { link.contains(it) } }
+        // পোস্টের সব ছবি — CloudStream-এ গ্যালারি নেই, তাই প্রতিটা ক্লিপের
+        // থাম্বনেইল হিসেবে একটা করে ছবি বসানো হয়
+        val photos = document.select(".ipsType_richText img[data-src]")
+            .map { it.attr("abs:data-src") }
+            .filter { it.startsWith("http") }
+            .distinct()
         val episodes = if (clipLinks.isEmpty()) {
             listOf(newEpisode(url) { name = "Video" })
         } else {
@@ -97,12 +103,14 @@ class MmsgramProvider : MainAPI() {
                 newEpisode(link) {
                     name = "Clip ${index + 1}"
                     episode = index + 1
-                    posterUrl = poster
+                    posterUrl = photos.getOrNull(index) ?: poster
                 }
             }
         }
         return newTvSeriesLoadResponse(title, url, TvType.NSFW, episodes) {
-            posterUrl = poster
+            posterUrl = photos.firstOrNull() ?: poster
+            backgroundPosterUrl = photos.getOrNull(1) ?: photos.firstOrNull() ?: poster
+            plot = "Clips: ${clipLinks.size} • Photos: ${photos.size}"
         }
     }
 
