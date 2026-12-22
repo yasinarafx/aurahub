@@ -19,8 +19,6 @@ import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.newExtractorLink
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
@@ -87,10 +85,7 @@ class MmsgramProvider : MainAPI() {
         // এক পোস্টে অনেক লিংক থাকে (একই ক্লিপ একাধিক হোস্টে) — সব লিংকই
         // আলাদা এপিসোড হিসেবে দেখানো হয়, নামে হোস্ট + ভিডিওর আসল টাইটেল
         val clipLinks = extractVideoLinks(document)
-        val clipTitles = coroutineScope {
-            clipLinks.map { link -> async { fetchClipTitle(link) } }
-                .map { it.await() }
-        }
+        val clipTitles = clipLinks.map { link -> fetchClipTitle(link) }
         // পোস্টের সব ছবি — CloudStream-এ গ্যালারি নেই, তাই প্রতিটা ক্লিপের
         // থাম্বনেইল হিসেবে একটা করে ছবি বসানো হয়
         val photos = document.select(".ipsType_richText img[data-src]")
