@@ -1,0 +1,42 @@
+[
+    {
+        "iconUrl": "https://mmsgram.forum/uploads/monthly_2026_01/android-chrome-192x192.png",
+        "fileHash": "sha256-30ebdefc1896b8ae20cfb8d0d3daf199e727686a8c5124bd48173fd6f290bc5f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/yasinarafx/aurahub",
+        "fileSize": 27488,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "madox"
+        ],
+        "tvTypes": [
+            "NSFW"
+        ],
+        "version": 1,
+        "internalName": "MmsgramProvider",
+        "description": "Mmsgram forum videos (18+)",
+        "url": "https://raw.githubusercontent.com/yasinarafx/aurahub/builds/MmsgramProvider.cs3",
+        "name": "MmsgramProvider"
+    },
+    {
+        "iconUrl": "https://cdn.mmsvibex.fit/favicon.png",
+        "fileHash": "sha256-0c03a77b3afee8218679ab5fcbbb9cb9b391defada10510c7ed389e79decd3a4",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/yasinarafx/aurahub",
+        "fileSize": 11236,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "madox"
+        ],
+        "tvTypes": [
+            "NSFW"
+        ],
+        "version": 1,
+        "internalName": "MmsVibeProvider",
+        "description": "MmsVibe videos (18+)",
+        "url": "https://raw.githubusercontent.com/yasinarafx/aurahub/builds/MmsVibeProvider.cs3",
+        "name": "MmsVibeProvider"
+    }
+]
