@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream3.utils.loadExtractor
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
@@ -114,7 +115,7 @@ class MmsgramProvider : MainAPI() {
                 else -> 2
             }
         }
-        for (link in sorted) {
+        for (link in sorted.take(6)) {
             if (link.contains(".mp4")) {
                 callback.invoke(
                     newExtractorLink(name, name, link, ExtractorLinkType.VIDEO) {
@@ -125,8 +126,50 @@ class MmsgramProvider : MainAPI() {
                 found = true
             } else if (loadExtractor(link, subtitleCallback, callback)) {
                 found = true
+            } else if (resolveWithWebView(link, callback)) {
+                // বিল্ট-ইন এক্সট্র্যাক্টর চেনে না এমন হোস্ট: WebView-তে পেজ খুলে
+                // প্লেয়ারের আসল mp4/m3u8 রিকোয়েস্টটা ধরা হয়
+                found = true
             }
+            if (found) break
         }
         return found
+    }
+
+    private suspend fun resolveWithWebView(
+        link: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val videoRegex = Regex("""\.(mp4|m3u8)(\?|$)""")
+            val resolver = WebViewResolver(
+                interceptUrl = videoRegex,
+                additionalUrls = listOf(videoRegex),
+                useOkhttp = false,
+                timeout = 25_000L,
+                // কিছু হোস্টে প্লে বাটনে ক্লিক না করলে ভিডিও লোড হয় না
+                script = "setInterval(function(){var b=document.querySelector('.xvs-ph__play, .play-button, #play, .vjs-big-play-button'); if(b) b.click();}, 1500);"
+            )
+            val (request, additional) = resolver.resolveUsingWebView(link, referer = "$mainUrl/")
+            val urls = listOfNotNull(request?.url?.toString()) +
+                additional.map { it.url.toString() }
+            val videoUrls = urls.filter { it.contains(".mp4") || it.contains(".m3u8") }
+                .distinct()
+            videoUrls.forEach { videoUrl ->
+                callback.invoke(
+                    newExtractorLink(
+                        name, name, videoUrl,
+                        if (videoUrl.contains(".m3u8")) ExtractorLinkType.M3U8
+                        else ExtractorLinkType.VIDEO
+                    ) {
+                        referer = link
+                        quality = Qualities.Unknown.value
+                    }
+                )
+            }
+            videoUrls.isNotEmpty()
+        } catch (e: Exception) {
+            false
+        }
     }
 }
