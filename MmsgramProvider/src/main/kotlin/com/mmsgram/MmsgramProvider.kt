@@ -21,8 +21,6 @@ import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
@@ -123,7 +121,7 @@ class MmsgramProvider : MainAPI() {
             .removePrefix("www.").removePrefix("d.")
         val hostName = host.substringBefore(".").replaceFirstChar { it.uppercase() }
         return try {
-            val doc = app.get(link, timeout = 10L).document
+            val doc = app.get(link).document
             val rawTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")
                 ?: doc.title()
             val cleanTitle = rawTitle
@@ -220,8 +218,11 @@ class MmsgramProvider : MainAPI() {
                     "Referer" to iframe,
                     "Origin" to "https://$apiHost"
                 ),
-                requestBody = """{"filecode":"$fileCode","device":"mobile","codecs":["avc","hevc"]}"""
-                    .toRequestBody("application/json".toMediaType())
+                json = mapOf(
+                    "filecode" to fileCode,
+                    "device" to "mobile",
+                    "codecs" to listOf("avc", "hevc")
+                )
             ).text
             val streamingUrl = Regex(""""streaming_url"\s*:\s*"([^"]+)"""")
                 .find(response)?.groupValues?.get(1)?.replace("\\/", "/")
