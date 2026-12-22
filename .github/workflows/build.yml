@@ -13,6 +13,9 @@ on:
       - '*.md'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,7 +29,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-
+      # GitHub-এর Ubuntu মেশিনে Android SDK আগে থেকেই থাকে, আলাদা সেটআপ লাগে না
       # মূল বিল্ড: সব এক্সটেনশনের .cs3 ফাইল আর plugins.json তৈরি হবে
       - name: Build Plugins
         run: |
@@ -47,3 +50,16 @@ jobs:
           name: cloudstream-build
           path: build-output/
           if-no-files-found: error
+
+      # পাবলিক রিপো: .cs3 + plugins.json builds ব্রাঞ্চে পাবলিশ, যাতে CloudStream অ্যাপে রিপো অ্যাড করা যায়
+      - name: Publish to builds branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd build-output
+          git init -b builds
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Build ${{ github.run_number }}: publish plugins"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" builds
