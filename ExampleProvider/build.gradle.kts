@@ -19,7 +19,7 @@ cloudstream {
     * 2: Slow
     * 3: Beta-only
     **/
-    status = 3 // Beta-only, personal test
+    status = 1 // Ok
 
     tvTypes = listOf("Movie")
 
