@@ -1,7 +1,8 @@
 {
+  "iconUrl": "https://raw.githubusercontent.com/yasinarafx/aurahub/main/logo.png",
+  "name": "AuraHub",
   "description": "AuraHub CloudStream extensions",
   "manifestVersion": 1,
-  "name": "AuraHub",
   "pluginLists": [
     "https://raw.githubusercontent.com/yasinarafx/aurahub/builds/plugins.json"
   ]
