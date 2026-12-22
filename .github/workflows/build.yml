@@ -26,8 +26,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       # মূল বিল্ড: সব এক্সটেনশনের .cs3 ফাইল আর plugins.json তৈরি হবে
       - name: Build Plugins
