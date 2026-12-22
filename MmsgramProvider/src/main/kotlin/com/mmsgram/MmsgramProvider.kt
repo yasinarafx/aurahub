@@ -202,6 +202,8 @@ class MmsgramProvider : MainAPI() {
                 found = true
             } else if (link.contains("vidara") && extractVidara(link, callback)) {
                 found = true
+            } else if (link.contains("streamfile") && extractStreamfiles(link, callback)) {
+                found = true
             } else if (loadExtractor(link, subtitleCallback, callback)) {
                 found = true
             } else if (resolveWithWebView(link, callback)) {
@@ -211,6 +213,65 @@ class MmsgramProvider : MainAPI() {
             }
         }
         return found
+    }
+
+    // Streamfiles: প্লে বাটনে ক্লিক করলে পেজ /dl-এ POST করে packed JS ফেরত
+    // দেয়, তার ভেতরেই আসল m3u8 লিংক থাকে (আমার সাইডে টেস্ট করে যাচাই করা)।
+    // WebView দিয়ে এটা ধরা পড়ছিল না বলেই "No link found" আসত।
+    private suspend fun extractStreamfiles(
+        link: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val fileCode = link.substringAfterLast("/").substringBefore(".")
+            val response = app.post(
+                "https://streamfile.net/dl",
+                headers = mapOf(
+                    "Referer" to "https://streamfile.net/$fileCode.html",
+                    "Origin" to "https://streamfile.net",
+                    "X-Requested-With" to "XMLHttpRequest"
+                ),
+                data = mapOf(
+                    "op" to "play",
+                    "file_code" to fileCode,
+                    "embed" to "0",
+                    "u" to "/$fileCode.html",
+                    "ref" to ""
+                )
+            ).text
+            val js = org.json.JSONObject(response).optString("js")
+            val unpacked = unpackJs(js) ?: return false
+            val m3u8 = Regex("""https?://[^\s'"]+\.m3u8[^\s'"]*""")
+                .find(unpacked)?.value ?: return false
+            callback.invoke(
+                newExtractorLink(name, "Streamfiles", m3u8, ExtractorLinkType.M3U8) {
+                    referer = "https://streamfile.net/"
+                    quality = Qualities.Unknown.value
+                }
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // Dean Edwards packer (eval(function(p,a,c,k,e,d)...)) আনপ্যাক করা হয়
+    private fun unpackJs(js: String): String? {
+        val match = Regex("""\('(.*)',(\d+),(\d+),'(.*)'\.split""", RegexOption.DOT_MATCHES_ALL)
+            .find(js) ?: return null
+        var payload = match.groupValues[1]
+        val radix = match.groupValues[2].toInt()
+        val count = match.groupValues[3].toInt()
+        val words = match.groupValues[4].split("|")
+        for (i in count - 1 downTo 0) {
+            val word = words.getOrNull(i).orEmpty()
+            if (word.isNotEmpty()) {
+                payload = payload.replace(
+                    Regex("\\b" + i.toString(radix) + "\\b"), word
+                )
+            }
+        }
+        return payload
     }
 
     // Vidara: পেজের iframe থেকে filecode নিয়ে /api/stream-এ POST করলে
