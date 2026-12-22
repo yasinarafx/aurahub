@@ -10,7 +10,8 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.newHomePageResponse
-import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -81,9 +82,42 @@ class MmsgramProvider : MainAPI() {
         val poster = document.selectFirst("meta[property=og:image]")?.attr("content")
             ?.ifBlank { null }
             ?: document.selectFirst(".ipsType_richText img[data-src]")?.attr("abs:data-src")
-        return newMovieLoadResponse(title, url, TvType.NSFW, url) {
+        // এক পোস্টে অনেক ক্লিপ থাকে — প্রতিটা স্ট্রিম লিংক একটা করে "এপিসোড"
+        // হিসেবে দেখানো হয়, যাতে আলাদা আলাদা ক্লিপ বেছে প্লে করা যায়।
+        // ডাউনলোড হোস্টের লিংক (zip) বাদ, শুধু স্ট্রিম হোস্ট রাখা হয়।
+        val streamHosts = listOf(
+            "streamfiles", "vidara", "seen.st", "luplay", "stmix", ".mp4"
+        )
+        val clipLinks = extractVideoLinks(document)
+            .filter { link -> streamHosts.any { link.contains(it) } }
+        val episodes = if (clipLinks.isEmpty()) {
+            listOf(newEpisode(url) { name = "Video" })
+        } else {
+            clipLinks.mapIndexed { index, link ->
+                newEpisode(link) {
+                    name = "Clip ${index + 1}"
+                    episode = index + 1
+                    posterUrl = poster
+                }
+            }
+        }
+        return newTvSeriesLoadResponse(title, url, TvType.NSFW, episodes) {
             posterUrl = poster
         }
+    }
+
+    private fun extractVideoLinks(document: Document): List<String> {
+        // ছবির হোস্ট আর সোশ্যাল লিংক বাদ, বাকি বাইরের লিংকই ভিডিও লিংক
+        val skipHosts = listOf(
+            "ibb.co", "imgbb.com", "imagetwist.com", "pixhost", "facebook.com",
+            "twitter.com", "reddit.com", "linkedin.com", "pinterest.com",
+            "mmsgram.forum", "mmsgram.com"
+        )
+        return document.select(".ipsType_richText a[href]")
+            .map { it.attr("abs:href") }
+            .filter { it.startsWith("http") }
+            .filter { link -> skipHosts.none { link.contains(it) } }
+            .distinct()
     }
 
     override suspend fun loadLinks(
@@ -92,17 +126,12 @@ class MmsgramProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val document = app.get(data).document
-        // ছবির হোস্ট আর সোশ্যাল লিংক বাদ, বাকি বাইরের লিংকই ভিডিও লিংক
-        val skipHosts = listOf(
-            "ibb.co", "imgbb.com", "imagetwist.com", "facebook.com", "twitter.com",
-            "reddit.com", "linkedin.com", "pinterest.com", "mmsgram.forum", "mmsgram.com"
-        )
-        val links = document.select(".ipsType_richText a[href]")
-            .map { it.attr("abs:href") }
-            .filter { it.startsWith("http") }
-            .filter { link -> skipHosts.none { link.contains(it) } }
-            .distinct()
+        // data হয় একটা ক্লিপের লিংক, নয়তো পুরো টপিকের URL (ফলব্যাক)
+        val links = if (data.contains("/topic/")) {
+            extractVideoLinks(app.get(data).document)
+        } else {
+            listOf(data)
+        }
         if (links.isEmpty()) return false
 
         var found = false
