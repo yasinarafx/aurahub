@@ -10,7 +10,7 @@ cloudstream {
     // All of these properties are optional, you can safely remove any of them.
 
     description = "Personal test provider"
-    authors = listOf("Personal")
+    authors = listOf("yasin")
 
     /**
     * Status int as one of the following:
