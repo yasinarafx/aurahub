@@ -241,7 +241,7 @@ class MmsgramProvider : MainAPI() {
             ).text
             val js = org.json.JSONObject(response).optString("js")
             val unpacked = unpackJs(js) ?: return false
-            val m3u8 = Regex("""https?://[^\s'"]+\.m3u8[^\s'"]*""")
+            val m3u8 = Regex("""https?://[^\s'"\\]+\.m3u8[^\s'"\\]*""")
                 .find(unpacked)?.value ?: return false
             callback.invoke(
                 newExtractorLink(name, "Streamfiles", m3u8, ExtractorLinkType.M3U8) {
